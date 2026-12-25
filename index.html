@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Trip Split</title>
+<style>
+:root{--bg:#f7efe1;--card:#fffdf8;--text:#23313a;--muted:#6b7b83;--accent:#0d6b6e;--danger:#c8553d;--line:#eadfcb;color-scheme:light;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root{--bg:#14202a;--card:#1c2b36;--text:#eef3f5;--muted:#9fb0b8;--accent:#3fbf9f;--danger:#ff8a80;--line:#2c3e4a;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:linear-gradient(180deg,var(--bg) 0%,#f3e2c6 100%);color:var(--text);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+@media(prefers-color-scheme:dark){body{background:linear-gradient(180deg,#14202a 0%,#0f1a22 100%)}}
+main{max-width:640px;margin:auto;padding:16px}
+h1{font-family:Georgia,"Times New Roman",serif;font-size:26px;margin:0;color:#fff}
+h2{font-family:Georgia,"Times New Roman",serif;font-size:18px;margin:0 0 10px}
+.hero{position:relative;overflow:hidden;border-radius:22px;background:linear-gradient(160deg,#0d6b6e 0%,#2a9d8f 55%,#f4a261 100%);color:#fff;padding:18px 18px 6px;margin:4px 0 16px;box-shadow:0 10px 26px rgba(13,107,110,.28)}
+.hero p{margin:4px 0 0;opacity:.92;font-size:14px}
+.hero svg{display:block;width:100%;height:82px;margin-top:8px}
+.icons{font-size:20px;letter-spacing:7px;margin-top:4px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px;margin-bottom:14px;box-shadow:0 2px 12px rgba(35,49,58,.06)}
+input,select,button,textarea{font:inherit;border-radius:12px;border:1px solid var(--line);padding:10px 12px;background:var(--bg);color:var(--text)}
+input,select,textarea{width:100%}
+button{background:linear-gradient(135deg,#0d6b6e,#2a9d8f);color:#fff;border:0;cursor:pointer;padding:10px 16px;box-shadow:0 2px 8px rgba(13,107,110,.25)}
+button.ghost{background:transparent;color:var(--text);border:1px solid var(--line);box-shadow:none}
+button.danger{background:var(--danger);box-shadow:none}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.row>*{flex:1 1 140px}
+.row>button{flex:0 0 auto}
+.muted{color:var(--muted);font-size:13px}
+.pos{color:var(--accent);font-weight:600}
+.neg{color:var(--danger);font-weight:600}
+.item{display:flex;justify-content:space-between;gap:8px;padding:10px 0;border-bottom:1px dashed var(--line)}
+.item:last-child{border:0}
+.bar{height:10px;border-radius:8px;background:linear-gradient(90deg,#2a9d8f,#7bc8a4);margin-top:5px}
+.bar.neg-bar{background:linear-gradient(90deg,#f4a261,#c8553d)}
+.chk{display:inline-flex;align-items:center;gap:6px;margin:4px 12px 4px 0}
+.chk input{width:auto}
+.split-inputs{display:grid;grid-template-columns:1fr 120px;gap:6px;margin-top:8px;align-items:center}
+.split-inputs input{padding:7px}
+.small{padding:5px 11px;font-size:12px;border-radius:10px}
+.err{color:var(--danger);font-size:13px;min-height:18px;margin-top:6px}
+.trip-tag{display:inline-block;background:#f4a26122;color:#b5651d;border-radius:999px;padding:2px 10px;font-size:12px}
+.modal-bg{display:none;position:fixed;inset:0;background:rgba(10,25,30,.55);align-items:center;justify-content:center;padding:16px;z-index:10}
+.modal-bg.on{display:flex}
+.modal{background:var(--bg);border-radius:20px;max-width:560px;width:100%;max-height:85vh;overflow:auto;padding:16px}
+</style>
+</head>
+<body>
+<main>
+<div id="root"></div>
+</main>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { getFirestore, collection, doc, addDoc, updateDoc, deleteDoc, query, where, onSnapshot, serverTimestamp, arrayUnion } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyCmAzr-wUr3ab4xBF7P9YSaFCrCrLDcNsg",
+  authDomain: "trip-split-73d85.firebaseapp.com",
+  projectId: "trip-split-73d85",
+  storageBucket: "trip-split-73d85.firebasestorage.app",
+  messagingSenderId: "232814126501",
+  appId: "1:232814126501:web:7066436470d5067d2e744c"
+};
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+const provider = new GoogleAuthProvider();
+
+let user = null, trips = [], curTrip = null, expenses = [], payments = [], sugg = [];
+let unsubTrips = null, unsubSub = [];
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const cents = n => Math.round(n * 100);
+const fmt = c => (c < 0 ? "-" : "") + "₹" + (Math.abs(c) / 100).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const setErr = m => { const el = $("err"); if (el) el.textContent = m; };
+const myMember = () => ({ name: user.displayName || user.email.split("@")[0], email: user.email.toLowerCase() });
+const cur = () => trips.find(t => t.id === curTrip);
+
+function splitEqual(total, names) {
+  const base = Math.floor(total / names.length);
+  let rem = total - base * names.length;
+  const out = {};
+  names.forEach(n => { out[n] = base + (rem > 0 ? 1 : 0); if (rem > 0) rem--; });
+  return out;
+}
+function balances(t) {
+  const net = {};
+  t.members.forEach(m => net[m.name] = 0);
+  expenses.forEach(e => {
+    net[e.payer] = (net[e.payer] || 0) + e.amount;
+    Object.entries(e.shares).forEach(([p, c]) => net[p] = (net[p] || 0) - c);
+  });
+  payments.forEach(p => {
+    net[p.from] = (net[p.from] || 0) + p.amount;
+    net[p.to] = (net[p.to] || 0) - p.amount;
+  });
+  return net;
+}
+function settle(net) {
+  const cr = [], dr = [];
+  Object.entries(net).forEach(([p, v]) => { if (v > 0) cr.push([p, v]); else if (v < 0) dr.push([p, -v]); });
+  const out = [];
+  let i = 0, j = 0;
+  while (i < cr.length && j < dr.length) {
+    const x = Math.min(cr[i][1], dr[j][1]);
+    out.push({ from: dr[j][0], to: cr[i][0], amount: x });
+    cr[i][1] -= x; dr[j][1] -= x;
+    if (cr[i][1] === 0) i++;
+    if (dr[j][1] === 0) j++;
+  }
+  return out;
+}
+
+// ---------- Auth ----------
+onAuthStateChanged(auth, u => {
+  user = u;
+  if (u) listenTrips();
+  else {
+    if (unsubTrips) unsubTrips();
+    unsubSub.forEach(f => f());
+    trips = []; curTrip = null; unsubSub = [];
+  }
+  render();
+});
+getRedirectResult(auth).catch(() => {});
+
+async function login() {
+  try { await signInWithPopup(auth, provider); }
+  catch (e) {
+    if (e.code === "auth/popup-closed-by-user" || e.code === "auth/cancelled-popup-request") return;
+    await signInWithRedirect(auth, provider);
+  }
+}
+async function logout() { await signOut(auth); }
+
+// ---------- Data ----------
+function listenTrips() {
+  if (unsubTrips) unsubTrips();
+  const q = query(collection(db, "trips"), where("memberEmails", "array-contains", user.email.toLowerCase()));
+  unsubTrips = onSnapshot(q, snap => {
+    trips = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    if (curTrip && !cur()) goHome(); else render();
+  }, e => setErr(e.message));
+}
+
+function openTrip(id) {
+  curTrip = id;
+  unsubSub.forEach(f => f());
+  expenses = []; payments = [];
+  unsubSub = [
+    onSnapshot(collection(db, "trips", id, "expenses"), s => { expenses = s.docs.map(d => ({ id: d.id, ...d.data() })); render(); }),
+    onSnapshot(collection(db, "trips", id, "payments"), s => { payments = s.docs.map(d => ({ id: d.id, ...d.data() })); render(); })
+  ];
+  render();
+}
+function goHome() {
+  unsubSub.forEach(f => f());
+  unsubSub = []; curTrip = null; expenses = []; payments = [];
+  render();
+}
+
+async function createTrip() {
+  const name = $("tname").value.trim();
+  if (!name) return setErr("Trip ka naam likhein");
+  const me = myMember();
+  const ref = await addDoc(collection(db, "trips"), { name, members: [me], memberEmails: [me.email], createdAt: serverTimestamp() });
+  openTrip(ref.id);
+}
+
+async function addFriend() {
+  const name = $("fname").value.trim();
+  const email = $("femail").value.trim().toLowerCase();
+  const t = cur();
+  if (!name) return setErr("Dost ka naam likhein");
+  if (!email.includes("@")) return setErr("Sahi Gmail address likhein");
+  if (t.memberEmails.includes(email)) return setErr("Ye dost pehle se trip mein hai");
+  try {
+    await updateDoc(doc(db, "trips", t.id), { members: arrayUnion({ name, email }), memberEmails: arrayUnion(email) });
+    $("fname").value = ""; $("femail").value = "";
+    setErr("");
+  } catch (e) { setErr(e.message); }
+}
+
+async function addExpense() {
+  const t = cur();
+  const desc = $("desc").value.trim();
+  const amt = cents(parseFloat($("amt").value) || 0);
+  const mode = $("mode").value;
+  const ps = t.members.map((m, i) => ({ m: m.name, on: $("p" + i).checked, v: $("v" + i) ? $("v" + i).value : "" })).filter(x => x.on);
+  if (!desc) return setErr("Kharche ka naam likhein");
+  if (amt <= 0) return setErr("Sahi rakam dalein");
+  if (!ps.length) return setErr("Kam se kam ek vyakti chunein");
+  let shares = {};
+  if (mode === "equal") {
+    shares = splitEqual(amt, ps.map(p => p.m));
+  } else if (mode === "exact") {
+    let s = 0;
+    ps.forEach(p => { shares[p.m] = cents(parseFloat(p.v) || 0); s += shares[p.m]; });
+    if (s !== amt) return setErr(`Rakamon ka jod ${fmt(s)} hai, par kul ${fmt(amt)} hona chahiye`);
+  } else {
+    let pct = 0;
+    ps.forEach(p => pct += parseFloat(p.v) || 0);
+    if (Math.abs(pct - 100) > 0.01) return setErr(`Pratishat ka jod 100 hona chahiye (abhi ${pct})`);
+    let s = 0;
+    ps.forEach(p => { shares[p.m] = Math.round(amt * (parseFloat(p.v) || 0) / 100); s += shares[p.m]; });
+    shares[ps[0].m] += amt - s;
+  }
+  try {
+    await addDoc(collection(db, "trips", t.id, "expenses"), {
+      desc, amount: amt, payer: t.members[$("payer").value].name, shares,
+      createdAt: serverTimestamp(), by: user.email.toLowerCase()
+    });
+    $("desc").value = ""; $("amt").value = "";
+    setErr("");
+  } catch (e) { setErr(e.message); }
+}
+
+async function delExp(id) {
+  try { await deleteDoc(doc(db, "trips", curTrip, "expenses", id)); }
+  catch (e) { setErr(e.message); }
+}
+
+async function pay(k) {
+  const s = sugg[k];
+  try {
+    await addDoc(collection(db, "trips", curTrip, "payments"), { from: s.from, to: s.to, amount: s.amount, createdAt: serverTimestamp() });
+  } catch (e) { setErr(e.message); }
+}
+
+function toggleModal(v) { $("modal").classList.toggle("on", v); }
+
+// ---------- Render ----------
+function splitUI() {
+  const t = cur(), mode = $("mode").value;
+  $("vals").innerHTML = mode === "equal" ? "" :
+    `<div class="split-inputs">${t.members.map((m, i) => $("p" + i).checked ?
+      `<span>${esc(m.name)}</span><input id="v${i}" type="number" min="0" step="0.01" placeholder="${mode === "exact" ? "₹" : "%"}">` : "").join("")}</div>`;
+}
+
+function render() {
+  const root = $("root");
+  if (!user) {
+    root.innerHTML = `
+    <div class="hero">
+      <h1>Trip Split</h1>
+      <p>Ghoomo, khao, aur hisaab baad mein ✨</p>
+      <svg viewBox="0 0 400 90" preserveAspectRatio="none" aria-hidden="true">
+        <circle cx="322" cy="28" r="14" fill="#ffd27a" opacity=".95"/>
+        <path d="M0 90 L70 35 L120 70 L180 20 L250 75 L300 45 L400 90Z" fill="#0b4f52" opacity=".5"/>
+        <path d="M0 90 L110 50 L200 80 L290 40 L400 90Z" fill="#0b4f52"/>
+        <path d="M150 22 q6 -6 12 0 q6 -6 12 0" stroke="#fff" stroke-width="2" fill="none" opacity=".85"/>
+        <path d="M195 14 q5 -5 10 0 q5 -5 10 0" stroke="#fff" stroke-width="2" fill="none" opacity=".7"/>
+      </svg>
+      <div class="icons">🏕️🥾🪂🌊🦅🏏🏸🏀🎱🏊🛶🐘🔥</div>
+    </div>
+    <div class="card"><h2>🏔️ Login karein</h2>
+      <div class="muted">Google account se login karke apne trips dekhein. Dost ko uske Gmail se add karein, wo bhi usi app mein apni trip dekhega.</div>
+      <div class="row" style="margin-top:10px"><button onclick="login()">Google se login karein</button></div></div>`;
+    return;
+  }
+  const t = cur();
+  if (!t) {
+    const list = trips.slice().sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+    root.innerHTML = `
+    <div class="hero">
+      <h1>Trip Split</h1>
+      <p>Ghoomo, khao, aur hisaab baad mein ✨</p>
+      <svg viewBox="0 0 400 90" preserveAspectRatio="none" aria-hidden="true">
+        <circle cx="322" cy="28" r="14" fill="#ffd27a" opacity=".95"/>
+        <path d="M0 90 L70 35 L120 70 L180 20 L250 75 L300 45 L400 90Z" fill="#0b4f52" opacity=".5"/>
+        <path d="M0 90 L110 50 L200 80 L290 40 L400 90Z" fill="#0b4f52"/>
+        <path d="M150 22 q6 -6 12 0 q6 -6 12 0" stroke="#fff" stroke-width="2" fill="none" opacity=".85"/>
+        <path d="M195 14 q5 -5 10 0 q5 -5 10 0" stroke="#fff" stroke-width="2" fill="none" opacity=".7"/>
+      </svg>
+      <div class="icons">🏕️🥾🪂🌊🦅🏏🏸🏀🎱🏊🛶🐘🔥</div>
+    </div>
+    <div class="row" style="justify-content:space-between"><span class="muted">${esc(user.email)}</span><button class="ghost small" onclick="logout()">Logout</button></div>
+    <div class="card" style="margin-top:10px"><h2>🏕️ Naya trip banayein</h2>
+      <div class="row"><input id="tname" placeholder="Trip ka naam (jaise Manali 2026)"><button onclick="createTrip()">Banayein</button></div>
+    </div>
+    <div class="card"><h2>🧭 Aapke trips</h2>
+      ${list.length ? list.map(x => `<div class="item" style="cursor:pointer" onclick="openTrip('${x.id}')"><span>${esc(x.name)}</span><span class="trip-tag">${x.members.length} log</span></div>`).join("") :
+        '<div class="muted">Abhi koi trip nahi hai.</div>'}
+    </div>
+    <div class="err" id="err"></div>`;
+    return;
+  }
+
+  const net = balances(t);
+  sugg = settle(net);
+  const max = Math.max(1, ...Object.values(net).map(v => Math.abs(v)));
+  const total = expenses.reduce((s, e) => s + e.amount, 0);
+
+  root.innerHTML = `
+  <div class="hero">
+    <h1>Trip Split</h1>
+    <p>Ghoomo, khao, aur hisaab baad mein ✨</p>
+    <svg viewBox="0 0 400 90" preserveAspectRatio="none" aria-hidden="true">
+      <circle cx="322" cy="28" r="14" fill="#ffd27a" opacity=".95"/>
+      <path d="M0 90 L70 35 L120 70 L180 20 L250 75 L300 45 L400 90Z" fill="#0b4f52" opacity=".5"/>
+      <path d="M0 90 L110 50 L200 80 L290 40 L400 90Z" fill="#0b4f52"/>
+      <path d="M150 22 q6 -6 12 0 q6 -6 12 0" stroke="#fff" stroke-width="2" fill="none" opacity=".85"/>
+      <path d="M195 14 q5 -5 10 0 q5 -5 10 0" stroke="#fff" stroke-width="2" fill="none" opacity=".7"/>
+    </svg>
+    <div class="icons">🏕️🥾🪂🌊🦅🏏🏸🏀🎱🏊🛶🐘🔥</div>
+  </div>
+  <div class="row" style="justify-content:space-between"><button class="ghost" onclick="goHome()">← Sabhi trip</button><button class="ghost small" onclick="logout()">Logout</button></div>
+  <div class="card" style="margin-top:10px"><h2>${esc(t.name)}</h2>
+    <div class="muted">${t.members.map(m => esc(m.name)).join(" · ")}</div>
+    <div class="muted" style="margin-top:6px">Kul kharcha: <b>${fmt(total)}</b></div>
+    <div style="margin-top:10px"><button onclick="toggleModal(true)">📊 Balance aur settle up dekhein</button></div>
+  </div>
+
+  <div class="card"><h2>👫 Dost jodein</h2>
+    <div class="muted" style="margin-bottom:8px">Dost ka naam aur uska Gmail dalein. Wo Google se login karke ye trip dekh payega.</div>
+    <div class="row"><input id="fname" placeholder="Naam (jaise Rahul)"><input id="femail" type="email" placeholder="Gmail address"><button onclick="addFriend()">Jodein</button></div>
+  </div>
+
+  <div class="card"><h2>🧾 Naya kharcha</h2>
+    <div class="row"><input id="desc" placeholder="Kis cheez ka (jaise Dinner, Cab)"><input id="amt" type="number" min="0" step="0.01" placeholder="Rakam ₹"></div>
+    <div class="row" style="margin-top:8px">
+      <select id="payer">${t.members.map((m, i) => `<option value="${i}">${esc(m.name)} ne bharay</option>`).join("")}</select>
+      <select id="mode" onchange="splitUI()">
+        <option value="equal">Barabar baanten</option>
+        <option value="exact">Alag-alag rakam</option>
+        <option value="percent">Pratishat mein</option>
+      </select>
+    </div>
+    <div class="muted" style="margin-top:10px">Kaun shamil hai (jo shamil nahi, use uncheck karein):</div>
+    <div id="parts">${t.members.map((m, i) => `<label class="chk"><input type="checkbox" id="p${i}" checked onchange="splitUI()"> ${esc(m.name)}</label>`).join("")}</div>
+    <div id="vals"></div>
+    <div class="row" style="margin-top:10px"><button onclick="addExpense()">Kharcha jodein</button></div>
+  </div>
+
+  <div class="card"><h2>🎒 Kharche ki soochi</h2>
+    ${expenses.length ? expenses.slice().reverse().map(e => `
+      <div class="item">
+        <div><b>${esc(e.desc)}</b><div class="muted">${esc(e.payer)} ne bhara · ${Object.keys(e.shares).length} logon mein bata</div></div>
+        <div style="text-align:right"><b>${fmt(e.amount)}</b><br><button class="ghost danger small" onclick="delExp('${e.id}')">Hatayein</button></div>
+      </div>`).join("") : '<div class="muted">Abhi koi kharcha nahi.</div>'}
+  </div>
+
+  <div class="modal-bg" id="modal" onclick="if(event.target===this)toggleModal(false)"><div class="modal">
+    <div class="row" style="justify-content:space-between"><h2>📊 Balance aur settle up</h2><button class="ghost small" onclick="toggleModal(false)">Band karein</button></div>
+    <div class="card"><h2>📊 Balance</h2>
+      <div class="muted" style="margin-bottom:6px">Hara = lena hai, laal = dena hai</div>
+      ${t.members.map(m => {
+        const v = net[m.name] || 0;
+        const w = Math.round(Math.abs(v) / max * 100);
+        return `<div class="item" style="display:block">
+          <div class="row" style="justify-content:space-between"><span>${esc(m.name)}</span>
+          <span class="${v > 0 ? "pos" : v < 0 ? "neg" : ""}">${v > 0 ? "lenge " : v < 0 ? "dene hain " : "barabar ✅ "}${v ? fmt(Math.abs(v)) : ""}</span></div>
+          <div class="bar ${v < 0 ? "neg-bar" : ""}" style="width:${w}%;min-width:${v ? 4 : 0}px"></div></div>`;
+      }).join("")}
+    </div>
+    <div class="card"><h2>🤝 Hisaab settle karein</h2>
+      ${sugg.length ? sugg.map((s, k) => `<div class="item"><span>${esc(s.from)} → ${esc(s.to)}</span><span><b>${fmt(s.amount)}</b> <button class="small" onclick="pay(${k})">Bhugtan hua</button></span></div>`).join("") :
+        '<div class="muted">Sab hisaab barabar hai ✅</div>'}
+    </div>
+  </div></div>
+
+  <div class="err" id="err"></div>`;
+  splitUI();
+}
+
+Object.assign(window, { login, logout, createTrip, openTrip, goHome, addFriend, addExpense, delExp, pay, toggleModal, splitUI });
+render();
+</script>
+</body>
+</html>
