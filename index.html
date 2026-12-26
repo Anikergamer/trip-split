@@ -69,21 +69,16 @@ const auth = getAuth(app);
 const db = getFirestore(app);
 const provider = new GoogleAuthProvider();
 
-let user = null, trips = [], curTrip = null;
-let expenses = [], payments = [], logs = [], sugg = [];
+let user = null, trips = [], curTrip = null, expenses = [], payments = [], sugg = [];
 let unsubTrips = null, unsubSub = [];
 
 const $ = id => document.getElementById(id);
-const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const cents = n => Math.round(n * 100);
 const fmt = c => (c < 0 ? "-" : "") + "₹" + (Math.abs(c) / 100).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const when = ts => ts && ts.seconds ? new Date(ts.seconds * 1000).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) : "just now";
 const setErr = m => { const el = $("err"); if (el) el.textContent = m; };
 const myMember = () => ({ name: user.displayName || user.email.split("@")[0], email: user.email.toLowerCase() });
 const cur = () => trips.find(t => t.id === curTrip);
-const logAct = (tripId, action, detail = "") => addDoc(collection(db, "trips", tripId, "log"), {
-  action, detail, by: user.email.toLowerCase(), byName: myMember().name, at: serverTimestamp()
-});
 
 function splitEqual(total, names) {
   const base = Math.floor(total / names.length);
@@ -155,17 +150,16 @@ function listenTrips() {
 function openTrip(id) {
   curTrip = id;
   unsubSub.forEach(f => f());
-  expenses = []; payments = []; logs = [];
+  expenses = []; payments = [];
   unsubSub = [
     onSnapshot(collection(db, "trips", id, "expenses"), s => { expenses = s.docs.map(d => ({ id: d.id, ...d.data() })); render(); }),
-    onSnapshot(collection(db, "trips", id, "payments"), s => { payments = s.docs.map(d => ({ id: d.id, ...d.data() })); render(); }),
-    onSnapshot(collection(db, "trips", id, "log"), s => { logs = s.docs.map(d => ({ id: d.id, ...d.data() })); render(); })
+    onSnapshot(collection(db, "trips", id, "payments"), s => { payments = s.docs.map(d => ({ id: d.id, ...d.data() })); render(); })
   ];
   render();
 }
 function goHome() {
   unsubSub.forEach(f => f());
-  unsubSub = []; curTrip = null; expenses = []; payments = []; logs = [];
+  unsubSub = []; curTrip = null; expenses = []; payments = [];
   render();
 }
 
@@ -173,8 +167,7 @@ async function createTrip() {
   const name = $("tname").value.trim();
   if (!name) return setErr("Please enter a trip name");
   const me = myMember();
-  const ref = await addDoc(collection(db, "trips"), { name, members: [me], memberEmails: [me.email], createdAt: serverTimestamp(), createdBy: me.email });
-  await logAct(ref.id, "Created trip", name);
+  const ref = await addDoc(collection(db, "trips"), { name, members: [me], memberEmails: [me.email], createdAt: serverTimestamp() });
   openTrip(ref.id);
 }
 
@@ -182,10 +175,8 @@ async function renameTrip() {
   const t = cur();
   const n = $("tnew").value.trim();
   if (!n) return setErr("Enter the new name");
-  const old = t.name;
   try {
-    await updateDoc(doc(db, "trips", t.id), { name: n, updatedAt: serverTimestamp() });
-    await logAct(t.id, "Renamed trip", `"${old}" → "${n}"`);
+    await updateDoc(doc(db, "trips", t.id), { name: n });
     $("tnew").value = "";
     setErr("");
   } catch (e) { setErr(e.message); }
@@ -195,7 +186,7 @@ async function deleteTrip() {
   const t = cur();
   if (!confirm(`Delete "${t.name}" for everyone? This cannot be undone.`)) return;
   try {
-    for (const c of ["expenses", "payments", "log"]) {
+    for (const c of ["expenses", "payments"]) {
       const s = await getDocs(collection(db, "trips", t.id, c));
       for (const d of s.docs) await deleteDoc(d.ref);
     }
@@ -213,7 +204,6 @@ async function addFriend() {
   if (t.memberEmails.includes(email)) return setErr("This person is already in the trip");
   try {
     await updateDoc(doc(db, "trips", t.id), { members: arrayUnion({ name, email }), memberEmails: arrayUnion(email) });
-    await logAct(t.id, "Added member", `${name} <${email}>`);
     $("fname").value = ""; $("femail").value = "";
     setErr("");
   } catch (e) { setErr(e.message); }
@@ -224,7 +214,6 @@ async function addExpense() {
   const desc = $("desc").value.trim();
   const amt = cents(parseFloat($("amt").value) || 0);
   const mode = $("mode").value;
-  const payer = t.members[$("payer").value].name;
   const ps = t.members.map((m, i) => ({ m: m.name, on: $("p" + i).checked, v: $("v" + i) ? $("v" + i).value : "" })).filter(x => x.on);
   if (!desc) return setErr("Please enter a description");
   if (amt <= 0) return setErr("Please enter a valid amount");
@@ -246,47 +235,23 @@ async function addExpense() {
   }
   try {
     await addDoc(collection(db, "trips", t.id, "expenses"), {
-      desc, amount: amt, payer, shares, createdAt: serverTimestamp(), by: user.email.toLowerCase()
+      desc, amount: amt, payer: t.members[$("payer").value].name, shares,
+      createdAt: serverTimestamp(), by: user.email.toLowerCase()
     });
-    await logAct(t.id, "Added expense", `${desc} ${fmt(amt)}, paid by ${payer}`);
     $("desc").value = ""; $("amt").value = "";
     setErr("");
   } catch (e) { setErr(e.message); }
 }
 
-async function editExpense(id) {
-  const e = expenses.find(x => x.id === id);
-  const desc = prompt("Description", e.desc);
-  if (desc === null) return;
-  const a = prompt("Amount ₹", (e.amount / 100).toString());
-  if (a === null) return;
-  const amt = cents(parseFloat(a));
-  if (!(amt > 0)) return setErr("Enter a valid amount");
-  const payer = prompt("Paid by (name)", e.payer);
-  if (payer === null) return;
-  const names = Object.keys(e.shares);
-  try {
-    await updateDoc(doc(db, "trips", curTrip, "expenses", id), {
-      desc: desc.trim() || e.desc, amount: amt, payer: payer.trim() || e.payer,
-      shares: splitEqual(amt, names), updatedAt: serverTimestamp(), by: user.email.toLowerCase()
-    });
-    await logAct(curTrip, "Edited expense", `${e.desc} ${fmt(e.amount)} → ${desc.trim() || e.desc} ${fmt(amt)}, paid by ${payer.trim() || e.payer} (split equally)`);
-  } catch (err) { setErr(err.message); }
-}
-
 async function delExp(id) {
-  const e = expenses.find(x => x.id === id);
-  try {
-    await deleteDoc(doc(db, "trips", curTrip, "expenses", id));
-    await logAct(curTrip, "Deleted expense", `${e.desc} ${fmt(e.amount)}`);
-  } catch (err) { setErr(err.message); }
+  try { await deleteDoc(doc(db, "trips", curTrip, "expenses", id)); }
+  catch (e) { setErr(e.message); }
 }
 
 async function pay(k) {
   const s = sugg[k];
   try {
     await addDoc(collection(db, "trips", curTrip, "payments"), { from: s.from, to: s.to, amount: s.amount, createdAt: serverTimestamp() });
-    await logAct(curTrip, "Marked payment", `${s.from} paid ${s.to} ${fmt(s.amount)}`);
   } catch (e) { setErr(e.message); }
 }
 
@@ -332,7 +297,7 @@ function render() {
       <div class="row"><input id="tname" placeholder="Trip name (e.g. Manali 2026)"><button onclick="createTrip()">Create</button></div>
     </div>
     <div class="card"><h2>🧭 Your trips</h2>
-      ${list.length ? list.map(x => `<div class="item" style="cursor:pointer" onclick="openTrip('${x.id}')"><span>${esc(x.name)}<div class="muted">Created: ${when(x.createdAt)}</div></span><span class="trip-tag">${x.members.length} people</span></div>`).join("") :
+      ${list.length ? list.map(x => `<div class="item" style="cursor:pointer" onclick="openTrip('${x.id}')"><span>${esc(x.name)}</span><span class="trip-tag">${x.members.length} people</span></div>`).join("") :
         '<div class="muted">No trips yet.</div>'}
     </div>
     <div class="err" id="err"></div>`;
@@ -343,17 +308,14 @@ function render() {
   sugg = settle(net);
   const max = Math.max(1, ...Object.values(net).map(v => Math.abs(v)));
   const total = expenses.reduce((s, e) => s + e.amount, 0);
-  const sortedLogs = logs.slice().sort((a, b) => (b.at?.seconds || 9e12) - (a.at?.seconds || 9e12));
 
   root.innerHTML = hero + `
   <div class="row" style="justify-content:space-between"><button class="ghost" onclick="goHome()">← All trips</button><button class="ghost small" onclick="logout()">Logout</button></div>
   <div class="card" style="margin-top:10px"><h2>${esc(t.name)}</h2>
-    <div class="muted">Created: ${when(t.createdAt)}${t.updatedAt ? ` · Renamed: ${when(t.updatedAt)}` : ""}</div>
-    <div class="muted" style="margin-top:6px">${t.members.map(m => esc(m.name)).join(" · ")}</div>
+    <div class="muted">${t.members.map(m => esc(m.name)).join(" · ")}</div>
     <div class="muted" style="margin-top:6px">Total spent: <b>${fmt(total)}</b></div>
-    <div class="row" style="margin-top:10px"><button onclick="toggleModal(true)">📊 Balance & settle up</button></div>
+    <div style="margin-top:10px"><button onclick="toggleModal(true)">📊 Balance & settle up</button></div>
     <div class="row" style="margin-top:10px"><input id="tnew" placeholder="New trip name"><button class="small" onclick="renameTrip()">Rename</button><button class="danger small" onclick="deleteTrip()">Delete trip</button></div>
-    <div class="err" id="err"></div>
   </div>
 
   <div class="card"><h2>👫 Add friends</h2>
@@ -375,19 +337,14 @@ function render() {
     <div id="parts">${t.members.map((m, i) => `<label class="chk"><input type="checkbox" id="p${i}" checked onchange="splitUI()"> ${esc(m.name)}</label>`).join("")}</div>
     <div id="vals"></div>
     <div class="row" style="margin-top:10px"><button onclick="addExpense()">Add expense</button></div>
+    <div class="err" id="err"></div>
   </div>
 
   <div class="card"><h2>🎒 Expenses</h2>
     ${expenses.length ? expenses.slice().reverse().map(e => `
       <div class="item">
-        <div><b>${esc(e.desc)}</b>
-          <div class="muted">Paid by ${esc(e.payer)} · split among ${Object.keys(e.shares).length} people</div>
-          <div class="muted">Added: ${when(e.createdAt)}${e.updatedAt ? ` · Edited: ${when(e.updatedAt)}` : ""}</div>
-        </div>
-        <div style="text-align:right"><b>${fmt(e.amount)}</b><br>
-          <button class="ghost small" onclick="editExpense('${e.id}')">Edit</button>
-          <button class="ghost danger small" onclick="delExp('${e.id}')">Delete</button>
-        </div>
+        <div><b>${esc(e.desc)}</b><div class="muted">Paid by ${esc(e.payer)} · split among ${Object.keys(e.shares).length} people</div></div>
+        <div style="text-align:right"><b>${fmt(e.amount)}</b><br><button class="ghost danger small" onclick="delExp('${e.id}')">Delete</button></div>
       </div>`).join("") : '<div class="muted">No expenses yet.</div>'}
   </div>
 
@@ -400,4 +357,20 @@ function render() {
         const w = Math.round(Math.abs(v) / max * 100);
         return `<div class="item" style="display:block">
           <div class="row" style="justify-content:space-between"><span>${esc(m.name)}</span>
-          <span class="${v > 0 ? "pos" : v < 0 ? "neg" : ""}">${v > 0 ? "gets back " : v < 0 ? "owes " : "settled ✅ "}${v ? fmt(Math.abs(v)
+          <span class="${v > 0 ? "pos" : v < 0 ? "neg" : ""}">${v > 0 ? "gets back " : v < 0 ? "owes " : "settled ✅ "}${v ? fmt(Math.abs(v)) : ""}</span></div>
+          <div class="bar ${v < 0 ? "neg-bar" : ""}" style="width:${w}%;min-width:${v ? 4 : 0}px"></div></div>`;
+      }).join("")}
+    </div>
+    <div class="card"><h2>🤝 Settle up</h2>
+      ${sugg.length ? sugg.map((s, k) => `<div class="item"><span>${esc(s.from)} → ${esc(s.to)}</span><span><b>${fmt(s.amount)}</b> <button class="small" onclick="pay(${k})">Mark paid</button></span></div>`).join("") :
+        '<div class="muted">Everyone is settled up ✅</div>'}
+    </div>
+  </div></div>`;
+  splitUI();
+}
+
+Object.assign(window, { login, logout, createTrip, openTrip, goHome, renameTrip, deleteTrip, addFriend, addExpense, delExp, pay, toggleModal, splitUI });
+render();
+</script>
+</body>
+</html>
