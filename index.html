@@ -77,7 +77,7 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const cents = n => Math.round(n * 100);
 const fmt = c => (c < 0 ? "-" : "") + "₹" + (Math.abs(c) / 100).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const when = ts => ts && ts.seconds ? new Date(ts.seconds * 1000).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) : "abhi abhi";
+const when = ts => ts && ts.seconds ? new Date(ts.seconds * 1000).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) : "just now";
 const setErr = m => { const el = $("err"); if (el) el.textContent = m; };
 const myMember = () => ({ name: user.displayName || user.email.split("@")[0], email: user.email.toLowerCase() });
 const cur = () => trips.find(t => t.id === curTrip);
@@ -171,21 +171,21 @@ function goHome() {
 
 async function createTrip() {
   const name = $("tname").value.trim();
-  if (!name) return setErr("Trip ka naam likhein");
+  if (!name) return setErr("Please enter a trip name");
   const me = myMember();
   const ref = await addDoc(collection(db, "trips"), { name, members: [me], memberEmails: [me.email], createdAt: serverTimestamp(), createdBy: me.email });
-  await logAct(ref.id, "Trip banayi", name);
+  await logAct(ref.id, "Created trip", name);
   openTrip(ref.id);
 }
 
 async function renameTrip() {
   const t = cur();
   const n = $("tnew").value.trim();
-  if (!n) return setErr("Naya naam likhein");
+  if (!n) return setErr("Enter the new name");
   const old = t.name;
   try {
     await updateDoc(doc(db, "trips", t.id), { name: n, updatedAt: serverTimestamp() });
-    await logAct(t.id, "Trip ka naam badla", `"${old}" → "${n}"`);
+    await logAct(t.id, "Renamed trip", `"${old}" → "${n}"`);
     $("tnew").value = "";
     setErr("");
   } catch (e) { setErr(e.message); }
@@ -193,7 +193,7 @@ async function renameTrip() {
 
 async function deleteTrip() {
   const t = cur();
-  if (!confirm(`"${t.name}" ko sabke liye delete karein? Ye wapas nahi hoga.`)) return;
+  if (!confirm(`Delete "${t.name}" for everyone? This cannot be undone.`)) return;
   try {
     for (const c of ["expenses", "payments", "log"]) {
       const s = await getDocs(collection(db, "trips", t.id, c));
@@ -208,12 +208,12 @@ async function addFriend() {
   const name = $("fname").value.trim();
   const email = $("femail").value.trim().toLowerCase();
   const t = cur();
-  if (!name) return setErr("Dost ka naam likhein");
-  if (!email.includes("@")) return setErr("Sahi Gmail address likhein");
-  if (t.memberEmails.includes(email)) return setErr("Ye dost pehle se trip mein hai");
+  if (!name) return setErr("Please enter your friend's name");
+  if (!email.includes("@")) return setErr("Please enter a valid Gmail address");
+  if (t.memberEmails.includes(email)) return setErr("This person is already in the trip");
   try {
     await updateDoc(doc(db, "trips", t.id), { members: arrayUnion({ name, email }), memberEmails: arrayUnion(email) });
-    await logAct(t.id, "Dost jora", `${name} <${email}>`);
+    await logAct(t.id, "Added member", `${name} <${email}>`);
     $("fname").value = ""; $("femail").value = "";
     setErr("");
   } catch (e) { setErr(e.message); }
@@ -226,20 +226,20 @@ async function addExpense() {
   const mode = $("mode").value;
   const payer = t.members[$("payer").value].name;
   const ps = t.members.map((m, i) => ({ m: m.name, on: $("p" + i).checked, v: $("v" + i) ? $("v" + i).value : "" })).filter(x => x.on);
-  if (!desc) return setErr("Kharche ka naam likhein");
-  if (amt <= 0) return setErr("Sahi rakam dalein");
-  if (!ps.length) return setErr("Kam se kam ek vyakti chunein");
+  if (!desc) return setErr("Please enter a description");
+  if (amt <= 0) return setErr("Please enter a valid amount");
+  if (!ps.length) return setErr("Select at least one person");
   let shares = {};
   if (mode === "equal") {
     shares = splitEqual(amt, ps.map(p => p.m));
   } else if (mode === "exact") {
     let s = 0;
     ps.forEach(p => { shares[p.m] = cents(parseFloat(p.v) || 0); s += shares[p.m]; });
-    if (s !== amt) return setErr(`Rakamon ka jod ${fmt(s)} hai, par kul ${fmt(amt)} hona chahiye`);
+    if (s !== amt) return setErr(`The amounts add up to ${fmt(s)}, but the total is ${fmt(amt)}`);
   } else {
     let pct = 0;
     ps.forEach(p => pct += parseFloat(p.v) || 0);
-    if (Math.abs(pct - 100) > 0.01) return setErr(`Pratishat ka jod 100 hona chahiye (abhi ${pct})`);
+    if (Math.abs(pct - 100) > 0.01) return setErr(`Percentages must add up to 100 (currently ${pct})`);
     let s = 0;
     ps.forEach(p => { shares[p.m] = Math.round(amt * (parseFloat(p.v) || 0) / 100); s += shares[p.m]; });
     shares[ps[0].m] += amt - s;
@@ -248,7 +248,7 @@ async function addExpense() {
     await addDoc(collection(db, "trips", t.id, "expenses"), {
       desc, amount: amt, payer, shares, createdAt: serverTimestamp(), by: user.email.toLowerCase()
     });
-    await logAct(t.id, "Kharcha joda", `${desc} ${fmt(amt)}, ${payer} ne bhara`);
+    await logAct(t.id, "Added expense", `${desc} ${fmt(amt)}, paid by ${payer}`);
     $("desc").value = ""; $("amt").value = "";
     setErr("");
   } catch (e) { setErr(e.message); }
@@ -256,13 +256,13 @@ async function addExpense() {
 
 async function editExpense(id) {
   const e = expenses.find(x => x.id === id);
-  const desc = prompt("Kharcha ka naam", e.desc);
+  const desc = prompt("Description", e.desc);
   if (desc === null) return;
-  const a = prompt("Rakam ₹", (e.amount / 100).toString());
+  const a = prompt("Amount ₹", (e.amount / 100).toString());
   if (a === null) return;
   const amt = cents(parseFloat(a));
-  if (!(amt > 0)) return setErr("Sahi rakam dalein");
-  const payer = prompt("Kisne bhara (naam)", e.payer);
+  if (!(amt > 0)) return setErr("Enter a valid amount");
+  const payer = prompt("Paid by (name)", e.payer);
   if (payer === null) return;
   const names = Object.keys(e.shares);
   try {
@@ -270,7 +270,7 @@ async function editExpense(id) {
       desc: desc.trim() || e.desc, amount: amt, payer: payer.trim() || e.payer,
       shares: splitEqual(amt, names), updatedAt: serverTimestamp(), by: user.email.toLowerCase()
     });
-    await logAct(curTrip, "Kharcha badla", `${e.desc} ${fmt(e.amount)} → ${desc.trim()} ${fmt(amt)}, ${payer.trim()} ne bhara (barabar baante)`);
+    await logAct(curTrip, "Edited expense", `${e.desc} ${fmt(e.amount)} → ${desc.trim() || e.desc} ${fmt(amt)}, paid by ${payer.trim() || e.payer} (split equally)`);
   } catch (err) { setErr(err.message); }
 }
 
@@ -278,7 +278,7 @@ async function delExp(id) {
   const e = expenses.find(x => x.id === id);
   try {
     await deleteDoc(doc(db, "trips", curTrip, "expenses", id));
-    await logAct(curTrip, "Kharcha hataya", `${e.desc} ${fmt(e.amount)}`);
+    await logAct(curTrip, "Deleted expense", `${e.desc} ${fmt(e.amount)}`);
   } catch (err) { setErr(err.message); }
 }
 
@@ -286,7 +286,7 @@ async function pay(k) {
   const s = sugg[k];
   try {
     await addDoc(collection(db, "trips", curTrip, "payments"), { from: s.from, to: s.to, amount: s.amount, createdAt: serverTimestamp() });
-    await logAct(curTrip, "Bhugtan hua", `${s.from} ne ${s.to} ko ${fmt(s.amount)} diye`);
+    await logAct(curTrip, "Marked payment", `${s.from} paid ${s.to} ${fmt(s.amount)}`);
   } catch (e) { setErr(e.message); }
 }
 
@@ -303,7 +303,7 @@ function splitUI() {
 const hero = `
   <div class="hero">
     <h1>Trip Split</h1>
-    <p>Ghoomo, khao, aur hisaab baad mein ✨</p>
+    <p>Explore, eat, and settle up later ✨</p>
     <svg viewBox="0 0 400 90" preserveAspectRatio="none" aria-hidden="true">
       <circle cx="322" cy="28" r="14" fill="#ffd27a" opacity=".95"/>
       <path d="M0 90 L70 35 L120 70 L180 20 L250 75 L300 45 L400 90Z" fill="#0b4f52" opacity=".5"/>
@@ -318,9 +318,9 @@ function render() {
   const root = $("root");
   if (!user) {
     root.innerHTML = hero + `
-    <div class="card"><h2>🏔️ Login karein</h2>
-      <div class="muted">Google se login karke apne trips dekhein. Dost ko uske Gmail se add karein, wo bhi isi app mein trip dekhega.</div>
-      <div class="row" style="margin-top:10px"><button onclick="login()">Google se login karein</button></div></div>`;
+    <div class="card"><h2>🏔️ Sign in</h2>
+      <div class="muted">Sign in with Google to see your trips. Add friends using their Gmail, and they will see the same trip after signing in.</div>
+      <div class="row" style="margin-top:10px"><button onclick="login()">Sign in with Google</button></div></div>`;
     return;
   }
   const t = cur();
@@ -328,12 +328,12 @@ function render() {
     const list = trips.slice().sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
     root.innerHTML = hero + `
     <div class="row" style="justify-content:space-between"><span class="muted">${esc(user.email)}</span><button class="ghost small" onclick="logout()">Logout</button></div>
-    <div class="card" style="margin-top:10px"><h2>🏕️ Naya trip banayein</h2>
-      <div class="row"><input id="tname" placeholder="Trip ka naam (jaise Manali 2026)"><button onclick="createTrip()">Banayein</button></div>
+    <div class="card" style="margin-top:10px"><h2>🏕️ Create a new trip</h2>
+      <div class="row"><input id="tname" placeholder="Trip name (e.g. Manali 2026)"><button onclick="createTrip()">Create</button></div>
     </div>
-    <div class="card"><h2>🧭 Aapke trips</h2>
-      ${list.length ? list.map(x => `<div class="item" style="cursor:pointer" onclick="openTrip('${x.id}')"><span>${esc(x.name)}<div class="muted">Banaya: ${when(x.createdAt)}</div></span><span class="trip-tag">${x.members.length} log</span></div>`).join("") :
-        '<div class="muted">Abhi koi trip nahi hai.</div>'}
+    <div class="card"><h2>🧭 Your trips</h2>
+      ${list.length ? list.map(x => `<div class="item" style="cursor:pointer" onclick="openTrip('${x.id}')"><span>${esc(x.name)}<div class="muted">Created: ${when(x.createdAt)}</div></span><span class="trip-tag">${x.members.length} people</span></div>`).join("") :
+        '<div class="muted">No trips yet.</div>'}
     </div>
     <div class="err" id="err"></div>`;
     return;
@@ -346,58 +346,58 @@ function render() {
   const sortedLogs = logs.slice().sort((a, b) => (b.at?.seconds || 9e12) - (a.at?.seconds || 9e12));
 
   root.innerHTML = hero + `
-  <div class="row" style="justify-content:space-between"><button class="ghost" onclick="goHome()">← Sabhi trip</button><button class="ghost small" onclick="logout()">Logout</button></div>
+  <div class="row" style="justify-content:space-between"><button class="ghost" onclick="goHome()">← All trips</button><button class="ghost small" onclick="logout()">Logout</button></div>
   <div class="card" style="margin-top:10px"><h2>${esc(t.name)}</h2>
-    <div class="muted">Banayi: ${when(t.createdAt)}${t.updatedAt ? ` · Naam badla: ${when(t.updatedAt)}` : ""}</div>
+    <div class="muted">Created: ${when(t.createdAt)}${t.updatedAt ? ` · Renamed: ${when(t.updatedAt)}` : ""}</div>
     <div class="muted" style="margin-top:6px">${t.members.map(m => esc(m.name)).join(" · ")}</div>
-    <div class="muted" style="margin-top:6px">Kul kharcha: <b>${fmt(total)}</b></div>
-    <div class="row" style="margin-top:10px"><button onclick="toggleModal(true)">📊 Balance aur settle up</button></div>
-    <div class="row" style="margin-top:10px"><input id="tnew" placeholder="Naya trip naam"><button class="small" onclick="renameTrip()">Naam badlein</button><button class="danger small" onclick="deleteTrip()">Trip hatayein</button></div>
+    <div class="muted" style="margin-top:6px">Total spent: <b>${fmt(total)}</b></div>
+    <div class="row" style="margin-top:10px"><button onclick="toggleModal(true)">📊 Balance & settle up</button></div>
+    <div class="row" style="margin-top:10px"><input id="tnew" placeholder="New trip name"><button class="small" onclick="renameTrip()">Rename</button><button class="danger small" onclick="deleteTrip()">Delete trip</button></div>
     <div class="err" id="err"></div>
   </div>
 
-  <div class="card"><h2>👫 Dost jodein</h2>
-    <div class="muted" style="margin-bottom:8px">Dost ka naam aur Gmail dalein. Wo Google se login karke ye trip dekh payega.</div>
-    <div class="row"><input id="fname" placeholder="Naam (jaise Rahul)"><input id="femail" type="email" placeholder="Gmail address"><button onclick="addFriend()">Jodein</button></div>
+  <div class="card"><h2>👫 Add friends</h2>
+    <div class="muted" style="margin-bottom:8px">Enter your friend's name and Gmail. They can sign in with Google and see this trip.</div>
+    <div class="row"><input id="fname" placeholder="Name (e.g. Rahul)"><input id="femail" type="email" placeholder="Gmail address"><button onclick="addFriend()">Add</button></div>
   </div>
 
-  <div class="card"><h2>🧾 Naya kharcha</h2>
-    <div class="row"><input id="desc" placeholder="Kis cheez ka (jaise Dinner, Cab)"><input id="amt" type="number" min="0" step="0.01" placeholder="Rakam ₹"></div>
+  <div class="card"><h2>🧾 Add an expense</h2>
+    <div class="row"><input id="desc" placeholder="What for (e.g. Dinner, Cab)"><input id="amt" type="number" min="0" step="0.01" placeholder="Amount ₹"></div>
     <div class="row" style="margin-top:8px">
-      <select id="payer">${t.members.map((m, i) => `<option value="${i}">${esc(m.name)} ne bharay</option>`).join("")}</select>
+      <select id="payer">${t.members.map((m, i) => `<option value="${i}">Paid by ${esc(m.name)}</option>`).join("")}</select>
       <select id="mode" onchange="splitUI()">
-        <option value="equal">Barabar baanten</option>
-        <option value="exact">Alag-alag rakam</option>
-        <option value="percent">Pratishat mein</option>
+        <option value="equal">Split equally</option>
+        <option value="exact">Exact amounts</option>
+        <option value="percent">By percentage</option>
       </select>
     </div>
-    <div class="muted" style="margin-top:10px">Kaun shamil hai (jo shamil nahi, use uncheck karein):</div>
+    <div class="muted" style="margin-top:10px">Who's included (uncheck those not involved):</div>
     <div id="parts">${t.members.map((m, i) => `<label class="chk"><input type="checkbox" id="p${i}" checked onchange="splitUI()"> ${esc(m.name)}</label>`).join("")}</div>
     <div id="vals"></div>
-    <div class="row" style="margin-top:10px"><button onclick="addExpense()">Kharcha jodein</button></div>
+    <div class="row" style="margin-top:10px"><button onclick="addExpense()">Add expense</button></div>
   </div>
 
-  <div class="card"><h2>🎒 Kharche ki soochi</h2>
+  <div class="card"><h2>🎒 Expenses</h2>
     ${expenses.length ? expenses.slice().reverse().map(e => `
       <div class="item">
         <div><b>${esc(e.desc)}</b>
-          <div class="muted">${esc(e.payer)} ne bhara · ${Object.keys(e.shares).length} logon mein bata</div>
-          <div class="muted">Joda: ${when(e.createdAt)}${e.updatedAt ? ` · Badla: ${when(e.updatedAt)}` : ""}</div>
+          <div class="muted">Paid by ${esc(e.payer)} · split among ${Object.keys(e.shares).length} people</div>
+          <div class="muted">Added: ${when(e.createdAt)}${e.updatedAt ? ` · Edited: ${when(e.updatedAt)}` : ""}</div>
         </div>
         <div style="text-align:right"><b>${fmt(e.amount)}</b><br>
-          <button class="ghost small" onclick="editExpense('${e.id}')">Badlein</button>
-          <button class="ghost danger small" onclick="delExp('${e.id}')">Hatayein</button>
+          <button class="ghost small" onclick="editExpense('${e.id}')">Edit</button>
+          <button class="ghost danger small" onclick="delExp('${e.id}')">Delete</button>
         </div>
-      </div>`).join("") : '<div class="muted">Abhi koi kharcha nahi.</div>'}
+      </div>`).join("") : '<div class="muted">No expenses yet.</div>'}
   </div>
 
   <div class="modal-bg" id="modal" onclick="if(event.target===this)toggleModal(false)"><div class="modal">
-    <div class="row" style="justify-content:space-between"><h2>📊 Balance aur settle up</h2><button class="ghost small" onclick="toggleModal(false)">Band karein</button></div>
+    <div class="row" style="justify-content:space-between"><h2>📊 Balance & settle up</h2><button class="ghost small" onclick="toggleModal(false)">Close</button></div>
     <div class="card"><h2>📊 Balance</h2>
-      <div class="muted" style="margin-bottom:6px">Hara = lena hai, laal = dena hai</div>
+      <div class="muted" style="margin-bottom:6px">Green = gets back, red = owes</div>
       ${t.members.map(m => {
         const v = net[m.name] || 0;
         const w = Math.round(Math.abs(v) / max * 100);
         return `<div class="item" style="display:block">
           <div class="row" style="justify-content:space-between"><span>${esc(m.name)}</span>
-          <span class="${v > 0 ? "pos" : v < 0 ? "neg" : ""}">${v > 0 ? "lenge " : v < 0 ? "dene hain " : "baraba
+          <span class="${v > 0 ? "pos" : v < 0 ? "neg" : ""}">${v > 0 ? "gets back " : v < 0 ? "owes " : "settled ✅ "}${v ? fmt(Math.abs(v)
