@@ -53,7 +53,7 @@ button.danger{background:var(--danger);box-shadow:none}
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import { getFirestore, collection, doc, addDoc, updateDoc, deleteDoc, query, where, onSnapshot, serverTimestamp, arrayUnion } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { getFirestore, collection, doc, addDoc, updateDoc, deleteDoc, getDocs, query, where, onSnapshot, serverTimestamp, arrayUnion } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyCmAzr-wUr3ab4xBF7P9YSaFCrCrLDcNsg",
@@ -169,6 +169,30 @@ async function createTrip() {
   const me = myMember();
   const ref = await addDoc(collection(db, "trips"), { name, members: [me], memberEmails: [me.email], createdAt: serverTimestamp() });
   openTrip(ref.id);
+}
+
+async function renameTrip() {
+  const t = cur();
+  const n = $("tnew").value.trim();
+  if (!n) return setErr("Naya naam likhein");
+  try {
+    await updateDoc(doc(db, "trips", t.id), { name: n });
+    $("tnew").value = "";
+    setErr("");
+  } catch (e) { setErr(e.message); }
+}
+
+async function deleteTrip() {
+  const t = cur();
+  if (!confirm(`"${t.name}" ko sabke liye delete karein? Ye wapas nahi hoga.`)) return;
+  try {
+    for (const c of ["expenses", "payments"]) {
+      const s = await getDocs(collection(db, "trips", t.id, c));
+      for (const d of s.docs) await deleteDoc(d.ref);
+    }
+    await deleteDoc(doc(db, "trips", t.id));
+    goHome();
+  } catch (e) { setErr(e.message); }
 }
 
 async function addFriend() {
@@ -291,6 +315,7 @@ function render() {
     <div class="muted">${t.members.map(m => esc(m.name)).join(" · ")}</div>
     <div class="muted" style="margin-top:6px">Total spent: <b>${fmt(total)}</b></div>
     <div style="margin-top:10px"><button onclick="toggleModal(true)">📊 Balance & settle up</button></div>
+    <div class="row" style="margin-top:10px"><input id="tnew" placeholder="Naya trip naam"><button class="small" onclick="renameTrip()">Rename</button><button class="danger small" onclick="deleteTrip()">Delete trip</button></div>
   </div>
 
   <div class="card"><h2>👫 Add friends</h2>
@@ -344,7 +369,7 @@ function render() {
   splitUI();
 }
 
-Object.assign(window, { login, logout, createTrip, openTrip, goHome, addFriend, addExpense, delExp, pay, toggleModal, splitUI });
+Object.assign(window, { login, logout, createTrip, openTrip, goHome, renameTrip, deleteTrip, addFriend, addExpense, delExp, pay, toggleModal, splitUI });
 render();
 </script>
 </body>
